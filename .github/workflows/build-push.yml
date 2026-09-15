@@ -1,0 +1,68 @@
+name: build-push
+
+# Reusable: build a container image and push it to GHCR. Called by each project's
+# own tiny workflow. Tagging:
+#   - git tag vX.Y.Z  -> image X.Y.Z (clean semver; Flux image-automation deploys it)
+#   - branch push     -> <major-minor>.<run_number> + latest + sha-<short>
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Full image name, e.g. ghcr.io/sujaykumarsuman/airlift"
+        required: true
+        type: string
+      context:
+        description: "Docker build context"
+        default: "."
+        type: string
+      dockerfile:
+        description: "Path to the Dockerfile, from the repo root"
+        default: "Dockerfile"
+        type: string
+      build-args:
+        description: "Newline-separated build args (e.g. VERSION=...)"
+        default: ""
+        type: string
+      major-minor:
+        description: "Base for the build-tag semver on branch pushes"
+        default: "0.1"
+        type: string
+      platforms:
+        default: "linux/amd64"
+        type: string
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ inputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ inputs.major-minor }}.${{ github.run_number }},enable=${{ github.ref_type != 'tag' }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: true
+          platforms: ${{ inputs.platforms }}
+          provenance: false
+          build-args: ${{ inputs.build-args }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
